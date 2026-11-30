@@ -2,7 +2,9 @@
 
 import argparse
 import hashlib
+import itertools
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -11,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import requests
 import tifffile
+import zarr
 
 from scroll_window import dump, pack
 
@@ -19,14 +22,16 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def prepare(case, work):
+def prepare(case, work, compact_ct):
     bundle = work / "bundle"
     if not bundle.exists():
-        pack(case["mesh"], case["volume"], case["window"], bundle)
+        pack(case["mesh"], case["volume"], case["window"], bundle, compact_ct=compact_ct)
     manifest = json.loads((bundle / "cutout.json").read_text(encoding="utf-8"))
     if (manifest["source_mesh"], manifest["source_volume"], manifest["requested_row_col_height_width"]
             ) != (case["mesh"], case["volume"], case["window"]):
         raise ValueError(f"existing bundle at {bundle} belongs to different inputs")
+    if ("valid_start_zyx" in manifest["volume"]) != compact_ct:
+        raise ValueError(f"existing bundle at {bundle} uses a different CT mode")
     full = work / "full.tifxyz"
     full.mkdir(exist_ok=True)
     with requests.Session() as http:
@@ -120,22 +125,81 @@ def compare(work, settings, name, expected_spacing):
             "byte_identical_files": identical_files, "tiff_sha256": digests}
 
 
+def compare_ct(baseline, compact):
+    """Independently decode the two packages and compare every voxel in the touched chunks."""
+    whole_meta, small_meta = [json.loads((bundle / "cutout.json").read_text(encoding="utf-8"))
+                              for bundle in (baseline, compact)]
+    for key in ("source_mesh", "source_volume", "requested_row_col_height_width", "halo_cells", "ct_margin_voxels", "mesh"):
+        if whole_meta[key] != small_meta[key]:
+            raise ValueError(f"baseline and compact input differ for {key}")
+    whole_box, small_box = whole_meta["volume"], small_meta["volume"]
+    for key in ("chunk_start_zyx", "chunk_stop_zyx", "source_shape_zyx", "chunk_shape_zyx", "absent_at_source"):
+        if whole_box[key] != small_box[key]:
+            raise ValueError(f"the packages cover different CT chunks ({key})")
+    if "source_byte_ranges" in whole_box or not (whole_box["chunk_sha256"].keys()
+            == small_box.get("source_byte_ranges", {}).keys() == small_box["chunk_sha256"].keys()):
+        raise ValueError("the baseline must contain the unmodified source chunks for this compact bundle")
+    whole_dir, small_dir = [bundle / "volume.zarr" for bundle in (baseline, compact)]
+    if sha256((whole_dir / "0/.zarray").read_bytes()) != small_box["source_array_sha256"]:
+        raise ValueError("source array metadata changed")
+    for key, digest in whole_box["chunk_sha256"].items():
+        data = (whole_dir / key).read_bytes()
+        segment = small_box["source_byte_ranges"][key]
+        if (sha256(data) != digest
+                or sha256(data[segment["start_byte"]:segment["stop_byte"]]) != segment["sha256"]
+                or sha256((small_dir / key).read_bytes()) != small_box["chunk_sha256"][key]):
+            raise ValueError(f"invalid chunk or source range digest for {key}")
+    whole, small = [zarr.open_array(folder / "0", mode="r") for folder in (whole_dir, small_dir)]
+    if (whole.shape, whole.chunks, whole.dtype) != (small.shape, small.chunks, small.dtype):
+        raise ValueError("the Zarr grids differ")
+    retained = untouched = 0
+    for key in itertools.product(*(range(a, b) for a, b in zip(whole_box["chunk_start_zyx"], whole_box["chunk_stop_zyx"]))):
+        bounds = [(k * step, min((k + 1) * step, limit)) for k, step, limit in zip(key, whole.chunks, whole.shape)]
+        chunk = tuple(slice(a, b) for a, b in bounds)
+        interior = tuple(slice(max(a, lo) - a, min(b, hi) - a)
+                         for (a, b), lo, hi in zip(bounds, small_box["valid_start_zyx"], small_box["valid_stop_zyx"]))
+        reference = whole[chunk]
+        expected = np.full_like(reference, whole.fill_value)
+        expected[interior] = reference[interior]
+        np.testing.assert_array_equal(small[chunk], expected)
+        kept = expected[interior].size
+        retained += kept
+        untouched += expected.size - kept
+    size = [hi - lo for lo, hi in zip(small_box["valid_start_zyx"], small_box["valid_stop_zyx"])]
+    if retained != math.prod(size):
+        raise ValueError("incomplete CT comparison")
+    return {"verified_voxels_in_box": retained, "verified_fill_voxels_outside_box_in_touched_chunks": untouched,
+            "whole_manifest_sha256": sha256((baseline / "cutout.json").read_bytes()),
+            "compact_manifest_sha256": sha256((compact / "cutout.json").read_bytes()),
+            "whole_volume_http_bytes": whole_meta["volume_http_bytes"], "whole_volume_http_requests": whole_meta["volume_http_requests"],
+            "compact_volume_http_bytes": small_meta["volume_http_bytes"], "compact_volume_http_requests": small_meta["volume_http_requests"],
+            "whole_bundle_bytes": sum(p.stat().st_size for p in baseline.rglob("*") if p.is_file()),
+            "compact_bundle_bytes": sum(p.stat().st_size for p in compact.rglob("*") if p.is_file())}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=["prepare", "reference", "offline"])
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--renderer", type=Path, help="path to vc_render_tifxyz")
+    parser.add_argument("--compact-ct", action="store_true", help="prepare a compact CT export")
+    parser.add_argument("--baseline-workdir", type=Path,
+                        help="during compact offline verification, also compare voxels with a whole-chunk export")
     cases = json.loads(Path(__file__).with_name("examples.json").read_text(encoding="utf-8"))
     parser.add_argument("--case", choices=list(cases), help="default: both scrolls")
     args = parser.parse_args()
     if args.stage != "prepare" and (not args.renderer or not args.renderer.is_file()):
         parser.error("reference and offline require --renderer pointing to vc_render_tifxyz")
+    if args.compact_ct and args.stage != "prepare":
+        parser.error("--compact-ct applies to prepare")
+    if args.baseline_workdir and args.stage != "offline":
+        parser.error("--baseline-workdir applies to offline")
     for slug in ([args.case] if args.case else cases):
         case = cases[slug]
         work = args.workdir.resolve() / slug
         work.mkdir(parents=True, exist_ok=True)
         if args.stage == "prepare":
-            prepare(case, work)
+            prepare(case, work, args.compact_ct)
             continue
         render(args.renderer.resolve(), case, work, args.stage)
         if args.stage == "offline":
@@ -146,6 +210,8 @@ def main():
                       "ct_chunks": len(manifest["volume"]["chunk_sha256"]),
                       "renders": {name: compare(work, setup, name, case["voxel_size_um"])
                                   for name, setup in case["renders"].items()}}
+            if args.baseline_workdir:
+                report["ct_comparison"] = compare_ct(args.baseline_workdir.resolve() / slug / "bundle", work / "bundle")
             dump(work / "report.json", report)
             print(f"Verified {slug}. Saved {work / 'report.json'}")
 

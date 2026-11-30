@@ -14,6 +14,7 @@ import numpy as np
 import requests
 import tifffile
 from fsspec.spec import AbstractBufferedFile
+from numcodecs import Blosc
 
 
 def dump(path, data):
@@ -47,6 +48,38 @@ class Store:
         self.bytes_read += len(data)
         return data
 
+    def read_range(self, name, start, stop, size, *, etag=None, optional=False):
+        """Read [start, stop) from an object of known size."""
+        if self.remote:
+            headers = {"Range": f"bytes={start}-{stop - 1}"}
+            if etag:
+                headers["If-Match"] = etag
+            self.requests += 1
+            with self.http.get(f"{self.location}/{name}", headers=headers, stream=True, timeout=(15, 60)) as response:
+                if optional and response.status_code == 404:
+                    return None
+                response.raise_for_status()
+                expected = f"bytes {start}-{stop - 1}/{size}"
+                if response.status_code != 206 or response.headers.get("Content-Range") != expected:
+                    raise ValueError(f"{name} did not return the requested byte range")
+                data = response.content
+        else:
+            try:
+                file = Path(self.location, name).open("rb")
+            except FileNotFoundError:
+                if optional:
+                    return None
+                raise
+            with file:
+                if file.seek(0, 2) != size:
+                    raise ValueError(f"unexpected source size for {name}")
+                file.seek(start)
+                data = file.read(stop - start)
+        if len(data) != stop - start:
+            raise ValueError(f"short byte range from {name}")
+        self.bytes_read += len(data)
+        return data
+
     def open_tiff(self, name, *, optional=False):
         if not self.remote:
             path = Path(self.location, name)
@@ -71,19 +104,7 @@ class RangeFile(AbstractBufferedFile):
         super().__init__(None, f"{store.location}/{name}", size=size, block_size=8192, cache_type="readahead")
 
     def _fetch_range(self, start, end):
-        headers = {"Range": f"bytes={start}-{end - 1}"}
-        if self.etag:
-            headers["If-Match"] = self.etag
-        self.store.requests += 1
-        with self.store.http.get(self.path, headers=headers, stream=True, timeout=(15, 60)) as response:
-            response.raise_for_status()
-            if response.status_code != 206 or response.headers.get("Content-Range") != f"bytes {start}-{end - 1}/{self.size}":
-                raise ValueError(f"{self.name} did not return the requested byte range")
-            data = response.content
-        if len(data) != end - start:
-            raise ValueError(f"short byte range from {self.name}")
-        self.store.bytes_read += len(data)
-        return data
+        return self.store.read_range(self.name, start, end, self.size, etag=self.etag)
 
 
 def clipped_window(row, col, height, width, shape, halo):
@@ -244,7 +265,26 @@ def copy_mesh(source, dest, window, halo, render_crop):
             "source_meta_sha256": hashlib.sha256(metadata_bytes).hexdigest()}
 
 
-def copy_volume(source, dest, bbox, margin, max_chunks):
+def compact_chunk(source, name, key, array, lower, upper, codec):
+    """Make one range read, then retain just the intersecting voxel box."""
+    chunks = np.asarray(array["chunks"])
+    order = array["order"]
+    tile = np.full(array["chunks"], array["fill_value"], dtype=array["dtype"], order=order)
+    origin = chunks * key
+    lo = np.maximum(lower - origin, 0)
+    hi = np.minimum(upper - origin, chunks)
+    start = int(np.dot(lo, tile.strides))
+    stop = int(np.dot(hi - 1, tile.strides)) + tile.itemsize
+    data = source.read_range(name, start, stop, tile.nbytes, optional=True)
+    if data is None:
+        return None, None
+    retained = tuple(slice(a, b) for a, b in zip(lo, hi))
+    tile[retained] = np.ndarray(tuple(hi - lo), dtype=tile.dtype, buffer=data, strides=tile.strides)
+    fingerprint = {"start_byte": start, "stop_byte": stop, "sha256": hashlib.sha256(data).hexdigest()}
+    return codec.encode(tile.ravel(order=order)), fingerprint
+
+
+def copy_volume(source, dest, bbox, margin, max_chunks, compact_ct=False):
     group = json.loads(source.read(".zgroup"))
     attrs = json.loads(source.read(".zattrs"))
     encoded = source.read("0/.zarray")
@@ -255,6 +295,15 @@ def copy_volume(source, dest, bbox, margin, max_chunks):
     if [a.get("name") if isinstance(a, dict) else a for a in axes] != ["z", "y", "x"]:
         raise ValueError("volume axes must be z, y, x")
     shape, chunks = np.array(array["shape"]), np.array(array["chunks"])
+    if (shape.shape != (3,) or chunks.shape != (3,) or shape.dtype.kind not in "iu"
+            or chunks.dtype.kind not in "iu" or np.any(shape <= 0) or np.any(chunks <= 0)):
+        raise ValueError("expected three positive integer dimensions for CT shape and chunks")
+    codec = None
+    if compact_ct:
+        if (array["compressor"] is not None or array["filters"] or array["fill_value"] is None
+                or np.dtype(array["dtype"]).kind not in "iuf" or array["order"] not in ("C", "F")):
+            raise ValueError("--compact-ct requires uncompressed, unfiltered numeric chunks with a defined fill value")
+        codec = Blosc(cname="zstd", clevel=3, shuffle=Blosc.NOSHUFFLE)
     lower = np.maximum(0, np.floor(bbox[0][::-1]).astype(int) - margin)
     upper = np.minimum(shape, np.ceil(bbox[1][::-1]).astype(int) + margin + 1)
     if np.any(upper <= lower):
@@ -278,15 +327,25 @@ def copy_volume(source, dest, bbox, margin, max_chunks):
     if acquisition is not None:
         (dest / "metadata.json").write_bytes(acquisition)
     (dest / "0").mkdir()
-    (dest / "0" / ".zarray").write_bytes(encoded)
+    output_metadata = dest / "0" / ".zarray"
+    if compact_ct:
+        dump(output_metadata, dict(array, compressor=codec.get_config()))
+    else:
+        output_metadata.write_bytes(encoded)
     level_attrs = source.read("0/.zattrs", optional=True)
     if level_attrs is not None:
         (dest / "0" / ".zattrs").write_bytes(level_attrs)
     present = {}
     absent = []
+    source_ranges = {}
     for key in itertools.product(*(range(a, b) for a, b in zip(start, stop))):
         name = "0/" + sep.join(map(str, key))
-        data = source.read(name, optional=True)
+        if compact_ct:
+            data, fingerprint = compact_chunk(source, name, key, array, lower, upper, codec)
+            if fingerprint is not None:
+                source_ranges[name] = fingerprint
+        else:
+            data = source.read(name, optional=True)
         if data is None:
             absent.append(name)
             continue
@@ -294,12 +353,16 @@ def copy_volume(source, dest, bbox, margin, max_chunks):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         present[name] = hashlib.sha256(data).hexdigest()
-    return {"chunk_start_zyx": start, "chunk_stop_zyx": stop, "source_shape_zyx": shape.tolist(),
-            "chunk_shape_zyx": chunks.tolist(), "source_fill_value": array["fill_value"],
-            "chunk_sha256": present, "absent_at_source": absent}
+    manifest = {"chunk_start_zyx": start, "chunk_stop_zyx": stop, "source_shape_zyx": shape.tolist(),
+                "chunk_shape_zyx": chunks.tolist(), "source_fill_value": array["fill_value"],
+                "chunk_sha256": present, "absent_at_source": absent}
+    if compact_ct:
+        manifest.update(valid_start_zyx=lower.tolist(), valid_stop_zyx=upper.tolist(),
+                        source_byte_ranges=source_ranges, source_array_sha256=hashlib.sha256(encoded).hexdigest())
+    return manifest
 
 
-def pack(mesh, volume, window, output, halo=2, margin=16, max_chunks=128, *, render_crop=None):
+def pack(mesh, volume, window, output, halo=2, margin=16, max_chunks=128, *, render_crop=None, compact_ct=False):
     output = Path(output)
     if output.exists():
         raise FileExistsError(output)
@@ -316,7 +379,7 @@ def pack(mesh, volume, window, output, halo=2, margin=16, max_chunks=128, *, ren
             surface.mkdir(parents=True)
             scan.mkdir()
             geometry = copy_mesh(mesh_source, surface, window, halo, render_crop)
-            storage = copy_volume(ct_source, scan, geometry["bbox_xyz"], margin, max_chunks)
+            storage = copy_volume(ct_source, scan, geometry["bbox_xyz"], margin, max_chunks, compact_ct)
             manifest = {"source_mesh": mesh_source.location, "source_volume": ct_source.location,
                         "requested_row_col_height_width": geometry.pop("window_row_col_height_width"), "halo_cells": halo,
                         "ct_margin_voxels": margin, "mesh": geometry, "volume": storage,
@@ -327,10 +390,13 @@ def pack(mesh, volume, window, output, halo=2, margin=16, max_chunks=128, *, ren
             if render_crop is not None:
                 manifest["requested_render_crop_xywh"] = list(render_crop)
             dump(folder / "cutout.json", manifest)
+            coverage = ("The CT is complete from valid_start_zyx (inclusive) to valid_stop_zyx (exclusive).\n"
+                        "Zarr readers return the source fill value outside that region.\n" if compact_ct else
+                        "The CT is complete only inside the range of\n"
+                        "chunks recorded in cutout.json. Readers return the source fill value elsewhere.\n")
             (folder / "README.txt").write_text(
                 "This package holds part of a scroll. The files use the original mesh and CT coordinates.\n"
-                "The unretained mesh vertices are missing. The CT is complete only inside the range of\n"
-                "chunks recorded in cutout.json. Readers return the source fill value elsewhere.\n"
+                "The unretained mesh vertices are missing. " + coverage +
                 "Keep cutout.json with the files. It records the source, retained region, and chunk hashes.\n"
                 "The source data keep their original license. Vesuvius Challenge credits and scan-specific\n"
                 "citation instructions are at https://scrollprize.org/data#how-to-cite.\n",
@@ -356,11 +422,13 @@ def main():
     parser.add_argument("--halo", type=int, default=2, help="mesh cells around the requested window")
     parser.add_argument("--margin", type=int, default=16, help="level-0 CT voxels around the retained geometry")
     parser.add_argument("--max-chunks", type=int, default=128, help="limit on the number of source CT chunks")
+    parser.add_argument("--compact-ct", action="store_true",
+                        help="range-read raw numeric CT and keep only the voxel box plus its margin")
     args = parser.parse_args()
     result = pack(args.mesh, args.volume, args.window, args.out, args.halo, args.margin, args.max_chunks,
-                  render_crop=args.render_crop)
+                  render_crop=args.render_crop, compact_ct=args.compact_ct)
     ct = result["volume"]
-    print(f"{args.out}: copied {len(ct['chunk_sha256'])} CT chunks, {len(ct['absent_at_source'])} source fill chunks")
+    print(f"{args.out}: wrote {len(ct['chunk_sha256'])} CT chunks, {len(ct['absent_at_source'])} source fill chunks")
     print(f"Mesh HTTP payload: {result['mesh_http_bytes']:,} bytes. CT HTTP payload: {result['volume_http_bytes']:,} bytes.")
 
 

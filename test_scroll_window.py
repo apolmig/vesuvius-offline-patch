@@ -174,6 +174,81 @@ class PatchTests(unittest.TestCase):
             self.assertEqual((self.out / "surface.tifxyz" / filename).read_bytes(),
                              (other / "surface.tifxyz" / filename).read_bytes())
 
+    def test_compact_ct_preserves_box_and_fills_its_surroundings(self):
+        for order, sep in (("C", "."), ("F", "/")):
+            with self.subTest(order=order):
+                scan = self.root / ("scan-" + order)
+                level = scan / "0"
+                level.mkdir(parents=True)
+                for name in (".zgroup", ".zattrs"):
+                    (scan / name).write_bytes((self.scan / name).read_bytes())
+                # Non-cubic chunks, nonzero fill and a partial last chunk on all axes.
+                dump(level / ".zarray", {"zarr_format": 2, "shape": [19, 15, 21], "chunks": [9, 7, 8],
+                     "dtype": ">i2", "fill_value": -23, "order": order, "compressor": None,
+                     "filters": None, "dimension_separator": sep})
+                source = zarr.open_array(level, mode="r+")
+                values = np.arange(np.prod(source.shape), dtype="int16").reshape(source.shape)
+                source[:] = values
+                absent = sep.join(("1", "1", "2"))
+                (level / absent).unlink()
+                dest = self.root / ("compact-" + order)
+                result = pack(self.mesh, scan, (11, 13, 3, 5), dest, halo=0, margin=3, compact_ct=True)
+                volume = result["volume"]
+                self.assertEqual(volume["absent_at_source"], ["0/" + absent])
+                self.assertEqual(volume["valid_start_zyx"], [6, 9, 12])
+                self.assertEqual(volume["valid_stop_zyx"], [14, 15, 21])
+                box = tuple(slice(a, b) for a, b in zip(volume["valid_start_zyx"], volume["valid_stop_zyx"]))
+                output = zarr.open_array(dest / "volume.zarr/0", mode="r")
+                expected = np.full(source.shape, -23, dtype=source.dtype)
+                expected[box] = source[box]
+                np.testing.assert_array_equal(output[:], expected)
+                self.assertTrue(np.any(expected[box] > 0))
+                self.assertEqual(set(volume["source_byte_ranges"]), set(volume["chunk_sha256"]))
+                for key, fingerprint in volume["source_byte_ranges"].items():
+                    raw = (scan / key).read_bytes()
+                    section = raw[fingerprint["start_byte"]:fingerprint["stop_byte"]]
+                    self.assertLess(len(section), len(raw))
+                    self.assertEqual(hashlib.sha256(section).hexdigest(), fingerprint["sha256"])
+                    saved = (dest / "volume.zarr" / key).read_bytes()
+                    self.assertEqual(hashlib.sha256(saved).hexdigest(), volume["chunk_sha256"][key])
+
+    def test_compact_ct_rejects_encoded_or_undefined_source_and_truncated_chunks(self):
+        path = self.scan / "0/.zarray"
+        raw = json.loads(path.read_text())
+        for change in ({"filters": [{"id": "delta", "dtype": "|u1"}]}, {"fill_value": None},
+                       {"compressor": {"id": "gzip", "level": 1}}):
+            dump(path, dict(raw, **change))
+            with self.assertRaisesRegex(ValueError, "uncompressed, unfiltered"):
+                pack(self.mesh, self.scan, (8, 9, 5, 6), self.out, compact_ct=True)
+            self.assertFalse(self.out.exists())
+        dump(path, raw)
+        (self.scan / "0/1.1.2").write_bytes(b"short")
+        with self.assertRaisesRegex(ValueError, "unexpected source size"):
+            pack(self.mesh, self.scan, (8, 9, 5, 6), self.out, compact_ct=True)
+        self.assertFalse(self.out.exists())
+
+    def test_ct_range_reports_missing_and_checks_remote_size_and_payload(self):
+        store = Store("https://example.invalid/raw")
+        self.addCleanup(store.http.close)
+        for code, header, payload, error in [(404, "", b"", None), (206, "bytes 11-15/24", b"abcde", None),
+                                              (206, "bytes 11-15/25", b"abcde", "requested byte range"),
+                                              (206, "bytes 11-15/24", b"abcd", "short byte range"),
+                                              (200, "", bytes(24), "requested byte range")]:
+            with self.subTest(code=code, header=header, error=error):
+                response = requests.Response()
+                response.status_code = code
+                response.headers["Content-Range"] = header
+                response._content, response._content_consumed = payload, True
+                store.http.get = Mock(return_value=response)
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        store.read_range("0/1", 11, 16, 24, optional=True)
+                else:
+                    self.assertEqual(store.read_range("0/1", 11, 16, 24, optional=True),
+                                     None if code == 404 else payload)
+                self.assertEqual(store.http.get.call_args.kwargs["headers"], {"Range": "bytes=11-15"})
+        self.assertEqual((store.requests, store.bytes_read), (5, 5))
+
 
 if __name__ == "__main__":
     unittest.main()

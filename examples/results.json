@@ -70,6 +70,21 @@
         "ct_chunks": 12,
         "matching_samples": 39600,
         "byte_identical_files": 5
+      },
+      "compact_ct": {
+        "verified_voxels_in_box": 11038500,
+        "verified_fill_voxels_outside_box_in_touched_chunks": 45584604,
+        "whole_volume_http_bytes": 56634510,
+        "whole_volume_http_requests": 32,
+        "compact_volume_http_bytes": 32703735,
+        "compact_volume_http_requests": 32,
+        "whole_bundle_bytes": 56641885,
+        "compact_bundle_bytes": 9636583,
+        "matching_samples": 61128,
+        "byte_identical_files": 14,
+        "matches_recorded_tiff_hashes": true,
+        "whole_manifest_sha256": "b7fd65caef8198a521fbbed8ab14e9b865bebbe1b992e51b92e6ead43025dc8b",
+        "compact_manifest_sha256": "3720fef99278a0ed6745daead36bdc37c1c2c647c4175ef26d0d75307e3dc358"
       }
     },
     "PHercParis4": {
@@ -114,6 +129,21 @@
         "ct_chunks": 12,
         "matching_samples": 31311,
         "byte_identical_files": 7
+      },
+      "compact_ct": {
+        "verified_voxels_in_box": 1620381,
+        "verified_fill_voxels_outside_box_in_touched_chunks": 23545443,
+        "whole_volume_http_bytes": 25177259,
+        "whole_volume_http_requests": 17,
+        "compact_volume_http_bytes": 7065653,
+        "compact_volume_http_requests": 17,
+        "whole_bundle_bytes": 25205672,
+        "compact_bundle_bytes": 1407979,
+        "matching_samples": 31311,
+        "byte_identical_files": 7,
+        "matches_recorded_tiff_hashes": true,
+        "whole_manifest_sha256": "8c76a1ff966cf44239507418dc968251ddb06a614a945aadde0b1c04009c894c",
+        "compact_manifest_sha256": "8e656564535d215e97510a9a5d609f52bc7699e8810dc2316d11a8d781a7fa43"
       }
     }
   }
