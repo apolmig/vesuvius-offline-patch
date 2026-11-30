@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PHerc. Paris. 4 junction</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font:
+          16px/1.45 "Source Sans 3",
+          "Segoe UI",
+          sans-serif;
+        color: #262925;
+        background: #f7f6f1;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0 0 12px;
+      }
+      h1 {
+        font:
+          36px/1.15 "Spectral",
+          Georgia,
+          serif;
+      }
+      h2 {
+        font-size: 19px;
+        margin-top: 18px;
+      }
+      #status {
+        color: #384c40;
+        margin: 8px 0 15px;
+      }
+      fieldset {
+        border: 1px solid #c5cbc1;
+        border-radius: 6px;
+        margin: 12px 0;
+        padding: 12px;
+      }
+      button,
+      select,
+      input[type="file"] {
+        font: inherit;
+      }
+      button,
+      select {
+        background: white;
+        color: #202921;
+        border: 1px solid #829285;
+        border-radius: 4px;
+        padding: 4px 9px;
+      }
+      button:enabled {
+        cursor: pointer;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible {
+        outline: 3px solid #007a9a;
+        outline-offset: 3px;
+      }
+      .buttons,
+      .axes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+        align-items: center;
+      }
+      .axes label {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 0 6px;
+        min-width: 150px;
+        flex: 1;
+      }
+      .axes input {
+        grid-column: span 2;
+        width: 100%;
+        margin: 4px 0 10px;
+      }
+      output {
+        font-variant-numeric: tabular-nums;
+      }
+      .views {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+      figure {
+        margin: 0;
+      }
+      canvas {
+        display: block;
+        background: #161815;
+        width: 100%;
+        aspect-ratio: 1;
+        image-rendering: pixelated;
+      }
+      figcaption {
+        font-size: 14px;
+        margin: 4px 0 8px;
+      }
+      #reading {
+        margin-top: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      #panels[hidden] {
+        display: none;
+      }
+      @media (max-width: 620px) {
+        body {
+          padding: 14px;
+        }
+        .views {
+          gap: 5px;
+        }
+        figcaption {
+          font-size: 12px;
+        }
+        h1 {
+          font-size: 30px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>PHerc. Paris. 4 junction</h1>
+    <p>
+      Compare the 78 keV reference CT with the independent 54 keV scan at the same location. Select
+      both OME-TIFF files from the extracted folder.
+    </p>
+    <label>Open the two scans <input id="files" type="file" accept=".tif,.tiff" multiple /></label>
+    <p id="status" role="status">The files open on this device.</p>
+    <div id="panels" hidden>
+      <fieldset>
+        <legend>Reference voxel coordinates</legend>
+        <div class="axes">
+          <label for="x">X <output id="xo" for="x"></output><input type="range" id="x" /></label>
+          <label for="y">Y <output id="yo" for="y"></output><input type="range" id="y" /></label>
+          <label for="z">Z <output id="zo" for="z"></output><input type="range" id="z" /></label>
+        </div>
+        <div class="buttons">
+          <button type="button" data-point="junction">Junction</button
+          ><button type="button" data-point="branch_a">Branch A</button
+          ><button type="button" data-point="branch_b">Branch B</button>
+          <label
+            >Legacy alignment
+            <select id="alignment">
+              <option value="local">Locally fitted</option>
+              <option value="catalog">Published affine</option>
+            </select></label
+          >
+          <label><input id="cursor" type="checkbox" checked /> Crosshairs</label>
+        </div>
+      </fieldset>
+      <h2>Reference CT at 2.400 µm</h2>
+      <div id="reference" class="views"></div>
+      <h2>Legacy CT at 7.910 µm</h2>
+      <div id="legacy" class="views"></div>
+      <p id="reading"></p>
+      <p>
+        The upper row shows original 8-bit reference voxels. The lower row interpolates the original
+        16-bit legacy scan on the same reference grid. Each scan has its own fixed display contrast.
+        Brighter pixels in different scans can have different physical meanings.
+      </p>
+    </div>
+    <p><a href="README.md">Acquisitions, registration and credits</a></p>
+    <script id="layout" type="application/json">
+      "__LAYOUT__"
+    </script>
+    <script>
+      "use strict";
+      const data = JSON.parse(document.querySelector("#layout").textContent);
+      const ids = ["x", "y", "z"];
+      const axes = [
+        "Axial, X across and Y down",
+        "Coronal, X across and Z down",
+        "Sagittal, Y across and Z down",
+      ];
+      const get = (id) => document.getElementById(id);
+      const state = { reference: null, legacy: null };
+      const limits = data.reference.low;
+      const frames = {};
+      for (const model of ["reference", "legacy"]) {
+        frames[model] = axes.map((title) => {
+          const fig = document.createElement("figure"),
+            c = document.createElement("canvas"),
+            cap = document.createElement("figcaption");
+          c.width = 256;
+          c.height = 256;
+          c.setAttribute("aria-label", model + " " + title);
+          cap.textContent = title;
+          fig.append(c, cap);
+          get(model).append(fig);
+          return c;
+        });
+      }
+      ids.forEach((name, i) => {
+        get(name).min = limits[i];
+        get(name).max = limits[i] + 255;
+      });
+      function jump(name) {
+        ids.forEach((id, i) => {
+          get(id).value = data.points[name][i];
+        });
+        schedule();
+      }
+      for (const button of document.querySelectorAll("[data-point]"))
+        button.onclick = () => jump(button.dataset.point);
+      let pending = false;
+      function schedule() {
+        if (!pending) {
+          pending = true;
+          requestAnimationFrame(() => {
+            pending = false;
+            if (state.reference && state.legacy) draw();
+          });
+        }
+      }
+      for (const id of [...ids, "cursor", "alignment"]) get(id).addEventListener("input", schedule);
+      function place(matrix, x, y, z) {
+        return matrix
+          .slice(0, 3)
+          .map(
+            (r, i) =>
+              r[0] * x +
+              r[1] * y +
+              r[2] * z +
+              r[3] -
+              data.legacy.low[i] +
+              (get("alignment").value === "local" ? data.shift[i] : 0),
+          );
+      }
+      function legacyValue(x, y, z) {
+        const [nz, ny, nx] = data.legacy.shape;
+        const ix = Math.floor(x),
+          iy = Math.floor(y),
+          iz = Math.floor(z);
+        if (ix < 0 || iy < 0 || iz < 0 || ix + 1 >= nx || iy + 1 >= ny || iz + 1 >= nz) return NaN;
+        const dx = x - ix,
+          dy = y - iy,
+          dz = z - iz,
+          stride = nx * ny,
+          base = iz * stride + iy * nx + ix,
+          a = state.legacy;
+        const mix = (v, w, t) => v + (w - v) * t;
+        function plane(k) {
+          return mix(mix(a[k], a[k + 1], dx), mix(a[k + nx], a[k + nx + 1], dx), dy);
+        }
+        return mix(plane(base), plane(base + stride), dz);
+      }
+      function draw() {
+        const xyz = ids.map((id, i) => {
+          const v = Number(get(id).value);
+          get(id + "o").value = v;
+          return v - limits[i];
+        });
+        const [cx, cy, cz] = xyz,
+          matrix = data.matrix,
+          global = xyz.map((v, i) => v + limits[i]);
+        const base = place(matrix, ...limits),
+          a = state.reference;
+        const lookup = (x, y, z) =>
+          legacyValue(
+            base[0] + matrix[0][0] * x + matrix[0][1] * y + matrix[0][2] * z,
+            base[1] + matrix[1][0] * x + matrix[1][1] * y + matrix[1][2] * z,
+            base[2] + matrix[2][0] * x + matrix[2][1] * y + matrix[2][2] * z,
+          );
+        for (const [view, [horizontal, vertical, fixed]] of [
+          [0, [0, 1, 2]],
+          [1, [0, 2, 1]],
+          [2, [1, 2, 0]],
+        ]) {
+          const pos = [0, 0, 0];
+          pos[fixed] = xyz[fixed];
+          const contexts = ["reference", "legacy"].map((k) => frames[k][view].getContext("2d"));
+          const images = contexts.map((c) => c.createImageData(256, 256));
+          const ranges = [data.reference.range, data.legacy.range];
+          for (let v = 0; v < 256; v++) {
+            pos[vertical] = v;
+            for (let u = 0; u < 256; u++) {
+              pos[horizontal] = u;
+              const [x, y, z] = pos,
+                offset = (v * 256 + u) * 4;
+              const vals = [a[(z * 256 + y) * 256 + x], lookup(x, y, z)];
+              for (let j = 0; j < 2; j++) {
+                const [lo, hi] = ranges[j],
+                  px = images[j].data;
+                const gray = Math.round((255 * (vals[j] - lo)) / (hi - lo));
+                px[offset] = px[offset + 1] = px[offset + 2] = gray;
+                px[offset + 3] = 255;
+              }
+            }
+          }
+          contexts.forEach((ctx, i) => {
+            ctx.putImageData(images[i], 0, 0);
+            if (get("cursor").checked) {
+              const u = xyz[horizontal] + 0.5,
+                v = xyz[vertical] + 0.5;
+              ctx.strokeStyle = "#4dfcd8";
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.moveTo(u - 8, v);
+              ctx.lineTo(u - 2, v);
+              ctx.moveTo(u + 2, v);
+              ctx.lineTo(u + 8, v);
+              ctx.moveTo(u, v - 8);
+              ctx.lineTo(u, v - 2);
+              ctx.moveTo(u, v + 2);
+              ctx.lineTo(u, v + 8);
+              ctx.stroke();
+            }
+          });
+        }
+        const native = a[(cz * 256 + cy) * 256 + cx],
+          legacy = lookup(cx, cy, cz),
+          address = place(matrix, ...global).map((v, i) => (v + data.legacy.low[i]).toFixed(2));
+        get("reading").textContent =
+          "Reference intensity " +
+          native +
+          " at XYZ [" +
+          global.join(", ") +
+          "]. Legacy intensity " +
+          legacy.toFixed(2) +
+          " at XYZ [" +
+          address.join(", ") +
+          "].";
+      }
+      async function decode(file, meta) {
+        const buffer = await file.arrayBuffer();
+        if (!crypto.subtle || !window.DecompressionStream)
+          throw Error("Use a browser with Web Crypto and DecompressionStream support.");
+        const digest = Array.from(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", buffer)),
+          (x) => x.toString(16).padStart(2, "0"),
+        ).join("");
+        if (digest !== meta.sha256) throw Error(file.name + " differs from the verified release.");
+        const pixels = meta.shape.reduce((a, b) => a * b),
+          bytes = new Uint8Array(pixels * meta.bytes),
+          plane = meta.shape[1] * meta.shape[2] * meta.bytes;
+        for (const [i, [start, n]] of meta.strips.entries()) {
+          const compressed = new Blob([new Uint8Array(buffer, start, n)]).stream();
+          const block = new Uint8Array(
+            await new Response(
+              compressed.pipeThrough(new DecompressionStream("deflate")),
+            ).arrayBuffer(),
+          );
+          if (block.byteLength !== plane) throw Error("Unexpected TIFF strip size.");
+          bytes.set(block, i * plane);
+        }
+        if (meta.bytes === 1) return bytes;
+        const view = new DataView(bytes.buffer),
+          out = new Uint16Array(pixels);
+        for (let i = 0; i < pixels; i++) out[i] = view.getUint16(2 * i, true);
+        return out;
+      }
+      get("files").addEventListener("change", async (event) => {
+        get("files").disabled = true;
+        try {
+          for (const file of event.target.files) {
+            const kind = ["reference", "legacy"].find((k) => data[k].filename === file.name);
+            if (!kind) throw Error("Choose the two OME-TIFFs distributed with this page.");
+            get("status").textContent = "Checking " + file.name;
+            state[kind] = await decode(file, data[kind]);
+          }
+          if (!state.reference || !state.legacy) {
+            get("status").textContent = "Choose the other OME-TIFF to compare the scans.";
+            return;
+          }
+          get("panels").hidden = false;
+          get("status").textContent = "Both source files verified.";
+          jump("junction");
+        } catch (error) {
+          get("status").textContent = error.message;
+        } finally {
+          get("files").disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

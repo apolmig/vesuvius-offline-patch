@@ -6,6 +6,10 @@ On three public scrolls, reading the Challenge's compressed acquisitions used 55
 
 ![A CT slice from each of three scrolls, rendered from the full mesh and raw CT, and from the offline patch made from compressed CT. Each pair matches.](examples/comparison.png)
 
+## A requested junction in PHerc. Paris. 4
+
+A researcher asked for a 256-voxel cube where two branches of papyrus might meet. The [junction package](https://github.com/apolmig/vesuvius-offline-patch/releases/tag/paris4-junction-v1) contains the exact cube from the 2.400 µm acquisition, the corresponding original 16-bit crop from a second scan, and an offline viewer. A local translation improved correlation between the two scans on samples held out of the fit. The identity of the branches remains open. [Coordinates and verification](examples/paris4_junction/README.md) and [original request](https://github.com/ScrollPrize/villa/issues/2310)
+
 ## Try a patch
 
 Download one of the [three ready-to-open samples](https://github.com/apolmig/vesuvius-offline-patch/releases/tag/samples-v1). Extract the ZIP and open `preview.html` to step through the surface slices and read the CT intensity at any pixel. This works offline in a browser. The ZIP also contains the original reference TIFFs, the local CT and surface, and the commands in `RENDER.md` to resample them with stock VC3D. The smallest sample, PHerc. Paris. 4, is about 1.5 MB.
