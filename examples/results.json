@@ -85,6 +85,110 @@
         "matches_recorded_tiff_hashes": true,
         "whole_manifest_sha256": "b7fd65caef8198a521fbbed8ab14e9b865bebbe1b992e51b92e6ead43025dc8b",
         "compact_manifest_sha256": "3720fef99278a0ed6745daead36bdc37c1c2c647c4175ef26d0d75307e3dc358"
+      },
+      "sharded_ct": {
+        "verified_voxels_in_box": 11038500,
+        "verified_fill_voxels_outside_box_in_touched_chunks": 21729500,
+        "whole_manifest_sha256": "b7fd65caef8198a521fbbed8ab14e9b865bebbe1b992e51b92e6ead43025dc8b",
+        "compact_manifest_sha256": "8913b4f72f7b8792f5b0850dbd0f14510363db426a12130f32c92b2ae7d930e1",
+        "whole_volume_http_bytes": 56634510,
+        "whole_volume_http_requests": 32,
+        "compact_volume_http_bytes": 13238647,
+        "compact_volume_http_requests": 58,
+        "whole_bundle_bytes": 56641885,
+        "compact_bundle_bytes": 9526025,
+        "source_shard_objects": 2,
+        "source_shard_bytes": 734351178,
+        "source_index_bytes": 131080,
+        "source_frames": 125,
+        "source_frame_bytes": 13093960,
+        "stock_zarr_source_check": {
+          "matching_voxels": 11038500,
+          "decoded_c_order_sha256": "0b21ce9afb30b35e6a5b9a960fe490e12ac6270df64dc32f98da4f9ec71c1b32",
+          "range": [
+            0,
+            255
+          ],
+          "zarr_version": "3.4.2"
+        },
+        "matching_samples": 61128,
+        "byte_identical_files": 14,
+        "matches_recorded_tiff_hashes": true
+      }
+    },
+    "PHerc0211": {
+      "mesh_http_bytes": 93183,
+      "full_xyz_bytes": 310002,
+      "volume_http_bytes": 25177659,
+      "ct_chunks": 12,
+      "renders": {
+        "central": {
+          "matching_samples": 84000,
+          "nonzero_samples": 84000,
+          "intensity_range": [
+            23,
+            235
+          ],
+          "calibration_tags_match": true,
+          "pixel_spacing_xy_um": [
+            9.36200011536206,
+            9.36200011536206
+          ],
+          "byte_identical_files": 7,
+          "tiff_sha256": {
+            "00.tif": "12137a8703c9eee8efa9907143dd7e7f64691d0685b93474591fac87a739a6af",
+            "01.tif": "5ebf60dc68220b11e3485a87659e697cc1fa7fb83ead93b17534f4ed14eae868",
+            "02.tif": "6b72c920476af99ba8f1b5173b113d757d46d9afe1608514cb352f56864612ea",
+            "03.tif": "bfbb3db27f5a615b362832a2af1a8bcb110fc399d1e74d0fd84ae772fe64000d",
+            "04.tif": "d2de495251b0cc475f745d6c752314a4d25ce5cf74cb0faeafbdd7d515b8a306",
+            "05.tif": "09091391254f50e4b86ebe56e4d138c4661c0a2161c53d47a4b16c0e8b6abf6e",
+            "06.tif": "29afec01e356c3efbb70d8ba8caa34701d044ccf2babe8b1a4d3634fedf5dbfb"
+          }
+        }
+      },
+      "compact_ct": {
+        "verified_voxels_in_box": 8922480,
+        "verified_fill_voxels_outside_box_in_touched_chunks": 16243344,
+        "whole_manifest_sha256": "9a6f45beb5d19cbd3ada5dcf07e2591e618df687a50b9152cfb0eca43bfcfd95",
+        "compact_manifest_sha256": "fb226555758e047454d025c06297cfe9ec2469ee0671b78f658481c827307e2e",
+        "whole_volume_http_bytes": 25177659,
+        "whole_volume_http_requests": 17,
+        "compact_volume_http_bytes": 13849243,
+        "compact_volume_http_requests": 17,
+        "whole_bundle_bytes": 25182402,
+        "compact_bundle_bytes": 7924026,
+        "matching_samples": 84000,
+        "byte_identical_files": 7,
+        "matches_recorded_tiff_hashes": true
+      },
+      "sharded_ct": {
+        "verified_voxels_in_box": 8922480,
+        "verified_fill_voxels_outside_box_in_touched_chunks": 6806160,
+        "whole_manifest_sha256": "9a6f45beb5d19cbd3ada5dcf07e2591e618df687a50b9152cfb0eca43bfcfd95",
+        "compact_manifest_sha256": "9a532732f3f4809edd64155ebfee3624bb51e9ab7a6c086b09efbded587c3ad8",
+        "whole_volume_http_bytes": 25177659,
+        "whole_volume_http_requests": 17,
+        "compact_volume_http_bytes": 6230382,
+        "compact_volume_http_requests": 32,
+        "whole_bundle_bytes": 25182402,
+        "compact_bundle_bytes": 7857779,
+        "source_shard_objects": 2,
+        "source_shard_bytes": 827251630,
+        "source_index_bytes": 131080,
+        "source_frames": 60,
+        "source_frame_bytes": 6085266,
+        "stock_zarr_source_check": {
+          "matching_voxels": 8922480,
+          "decoded_c_order_sha256": "07c6fbc88d669d5ff03987abeae5cd2cee58ca63ade60dc420770c3d068a9100",
+          "range": [
+            0,
+            255
+          ],
+          "zarr_version": "3.4.2"
+        },
+        "matching_samples": 84000,
+        "byte_identical_files": 7,
+        "matches_recorded_tiff_hashes": true
       }
     },
     "PHercParis4": {
@@ -144,6 +248,35 @@
         "matches_recorded_tiff_hashes": true,
         "whole_manifest_sha256": "8c76a1ff966cf44239507418dc968251ddb06a614a945aadde0b1c04009c894c",
         "compact_manifest_sha256": "8e656564535d215e97510a9a5d609f52bc7699e8810dc2316d11a8d781a7fa43"
+      },
+      "sharded_ct": {
+        "verified_voxels_in_box": 1620381,
+        "verified_fill_voxels_outside_box_in_touched_chunks": 4671075,
+        "whole_manifest_sha256": "8c76a1ff966cf44239507418dc968251ddb06a614a945aadde0b1c04009c894c",
+        "compact_manifest_sha256": "93316f182104c43370a1ef3d0a7cc235504680721506c719b954e3bd141b11d2",
+        "whole_volume_http_bytes": 25177259,
+        "whole_volume_http_requests": 17,
+        "compact_volume_http_bytes": 2475032,
+        "compact_volume_http_requests": 16,
+        "whole_bundle_bytes": 25205672,
+        "compact_bundle_bytes": 1385249,
+        "source_shard_objects": 2,
+        "source_shard_bytes": 399813470,
+        "source_index_bytes": 131080,
+        "source_frames": 23,
+        "source_frame_bytes": 2330307,
+        "stock_zarr_source_check": {
+          "matching_voxels": 1620381,
+          "decoded_c_order_sha256": "14791386ba65713daf9a9d58947e4941602c72508bee95393a3ec7a0b0b838d7",
+          "range": [
+            0,
+            255
+          ],
+          "zarr_version": "3.4.2"
+        },
+        "matching_samples": 31311,
+        "byte_identical_files": 7,
+        "matches_recorded_tiff_hashes": true
       }
     }
   }

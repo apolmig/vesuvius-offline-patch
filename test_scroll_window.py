@@ -12,6 +12,8 @@ import numpy as np
 import requests
 import tifffile
 import zarr
+from vc_delta3d.zarr3 import Delta3DCodec
+from zarr.codecs import BytesCodec, ShardingCodec
 
 from scroll_window import RangeFile, Store, dump, grid_window_for_crop, pack, read_window
 
@@ -226,6 +228,56 @@ class PatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected source size"):
             pack(self.mesh, self.scan, (8, 9, 5, 6), self.out, compact_ct=True)
         self.assertFalse(self.out.exists())
+
+    def test_sharded_ct_matches_zarr_on_partial_chunks_and_missing_data(self):
+        for location, separator in (("start", "."), ("end", "/")):
+            with self.subTest(location=location):
+                scan = self.root / f"sharded-{location}"
+                group = zarr.open_group(scan, mode="w", zarr_format=3)
+                group.attrs["ome"] = {"version": "0.5", "multiscales": [{
+                    "axes": [{"name": name, "type": "space"} for name in "zyx"],
+                    "datasets": [{"path": "0"}, {"path": "1"}],
+                }]}
+                sharding = ShardingCodec(chunk_shape=(4, 4, 4), codecs=(BytesCodec(), Delta3DCodec()),
+                                         index_location=location)
+                source = group.create_array("0", shape=(18, 21, 23), chunks=(12, 12, 12), dtype="<i2",
+                                            fill_value=-23, serializer=sharding, filters=(), compressors=(),
+                                            chunk_key_encoding={"name": "default", "configuration": {"separator": separator}})
+                source.attrs["sample"] = "signed CT"
+                region = np.s_[4:16, 8:16, 12:20]
+                values = np.arange(12 * 8 * 8, dtype=np.int16).reshape(12, 8, 8) - 300
+                source[region] = values
+                output = self.root / f"out-{location}"
+                manifest = pack(self.mesh, scan, (11, 13, 3, 5), output, halo=0, margin=5, compact_ct=True)["volume"]
+                small = zarr.open_array(output / "volume.zarr/0", mode="r")
+                box = tuple(slice(a, b) for a, b in zip(manifest["valid_start_zyx"], manifest["valid_stop_zyx"]))
+                expected = np.full(source.shape, -23, dtype=source.dtype)
+                expected[box] = source[box]
+                np.testing.assert_array_equal(small[:], expected)
+                self.assertTrue(np.any(small[:] != -23))
+                self.assertEqual(small.attrs["sample"], "signed CT")
+                self.assertEqual(manifest["source_zarr_format"], 3)
+                self.assertTrue(manifest["absent_at_source"])
+                self.assertIn(None, manifest["source_shard_indexes"].values())
+                self.assertEqual(set(manifest["chunk_sha256"]), set(manifest["source_byte_ranges"]))
+                for name, record in manifest["source_byte_ranges"].items():
+                    source_file = scan / record["source_key"]
+                    lo, hi = record["start_byte"], record["stop_byte"]
+                    frame = source_file.read_bytes()[lo:hi]
+                    self.assertEqual(hashlib.sha256(frame).hexdigest(), record["sha256"])
+                    self.assertEqual(hashlib.sha256((output / "volume.zarr" / name).read_bytes()).hexdigest(),
+                                     manifest["chunk_sha256"][name])
+                written = [(name, record) for name, record in manifest["source_shard_indexes"].items() if record]
+                name, index = written[0]
+                path = scan / name
+                data = bytearray(path.read_bytes())
+                self.assertEqual(hashlib.sha256(data[index["start_byte"]:index["stop_byte"]]).hexdigest(),
+                                 index["sha256"])
+                data[index["stop_byte"] - 1] ^= 1
+                path.write_bytes(data)
+                with self.assertRaisesRegex(RuntimeError, "checksum"):
+                    pack(self.mesh, scan, (11, 13, 3, 5), self.out, halo=0, margin=5, compact_ct=True)
+                self.assertFalse(self.out.exists())
 
     def test_ct_range_reports_missing_and_checks_remote_size_and_payload(self):
         store = Store("https://example.invalid/raw")

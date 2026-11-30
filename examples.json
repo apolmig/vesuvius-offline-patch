@@ -3,6 +3,7 @@
     "voxel_size_um": 9.362,
     "mesh": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0139/segments/20260317000000-w035_2026031718/mesh/20260317000000-on-20250728140407-9.362um.tifxyz",
     "volume": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0139/volumes/20250728140407-9.362um-1.2m-113keV-masked.zarr",
+    "sharded_volume": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0139/volumes/20250728140407-9.362um-1.2m-113keV-masked-fast-q1-c64-v0.3.2.vcd3d.zarr",
     "window": [
       142,
       128,
@@ -39,10 +40,27 @@
       }
     }
   },
+  "PHerc0211": {
+    "voxel_size_um": 9.362,
+    "mesh": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0211/segments/20261028201525-crop1711-lines123-v9/mesh/20261028201525-on-20250821151803-9.362um.tifxyz",
+    "volume": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0211/volumes/20250821151803-9.362um-1.2m-113keV-masked.zarr",
+    "sharded_volume": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHerc0211/volumes/20250821151803-9.362um-1.2m-113keV-masked-fast-q1-c64-v0.3.2.vcd3d.zarr",
+    "window": [38, 146, 9, 9],
+    "full_mesh_sha256": {
+      "meta.json": "226a79efac5de59e45f21eba9488d70d98ca58881c05a6e64a6f7a104468ac20",
+      "x.tif": "f0e5b5ddffa853112e730f43b02693cff69f7abbef12b16068786735fd774a6d",
+      "y.tif": "258708247c94bec01c4563e66e14f9689421e6ce1ee51f6d50c566267a188d4e",
+      "z.tif": "f8dc5b4c3a7e54bc27945d002bc3f7a617ee6be76ff960bde1653da2550b42ca"
+    },
+    "renders": {
+      "central": {"crop_xywh": [2960, 790, 120, 100], "slices": 7, "step": 2}
+    }
+  },
   "PHercParis4": {
     "voxel_size_um": 45.532,
     "mesh": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHercParis4/segments/20260623170833-w124-125/mesh/20260623170833-on-20260310170716-45.532um-t2.tifxyz",
     "volume": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHercParis4/volumes/20260310170716-45.532um-11.0m-74keV-masked.zarr",
+    "sharded_volume": "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com/PHercParis4/volumes/20260310170716-45.532um-11.0m-74keV-masked-fast-q1-c64-v0.3.2.vcd3d.zarr",
     "window": [
       453,
       675,

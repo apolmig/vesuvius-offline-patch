@@ -1,4 +1,4 @@
-"""Reproduce the full-mesh and offline VC3D renders for the two public examples."""
+"""Reproduce full-mesh and offline VC3D renders of the public examples."""
 
 import argparse
 import hashlib
@@ -22,13 +22,14 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def prepare(case, work, compact_ct):
+def prepare(case, work, compact_ct, sharded_ct):
     bundle = work / "bundle"
+    source = case["sharded_volume"] if sharded_ct else case["volume"]
     if not bundle.exists():
-        pack(case["mesh"], case["volume"], case["window"], bundle, compact_ct=compact_ct)
+        pack(case["mesh"], source, case["window"], bundle, compact_ct=compact_ct)
     manifest = json.loads((bundle / "cutout.json").read_text(encoding="utf-8"))
     if (manifest["source_mesh"], manifest["source_volume"], manifest["requested_row_col_height_width"]
-            ) != (case["mesh"], case["volume"], case["window"]):
+            ) != (case["mesh"], source, case["window"]):
         raise ValueError(f"existing bundle at {bundle} belongs to different inputs")
     if ("valid_start_zyx" in manifest["volume"]) != compact_ct:
         raise ValueError(f"existing bundle at {bundle} uses a different CT mode")
@@ -125,36 +126,69 @@ def compare(work, settings, name, expected_spacing):
             "byte_identical_files": identical_files, "tiff_sha256": digests}
 
 
-def compare_ct(baseline, compact):
+def check_sharded_source(case, work):
+    """Ask stock Zarr to decode the public v3 array independently of the exporter."""
+    bundle = work / "bundle"
+    meta = json.loads((bundle / "cutout.json").read_text(encoding="utf-8"))
+    box = meta["volume"]
+    if box.get("source_zarr_format") != 3 or meta["source_volume"] != case.get("sharded_volume"):
+        raise ValueError("this check needs a bundle made from the configured sharded acquisition")
+    store = zarr.storage.FsspecStore.from_url(case["sharded_volume"] + "/0", read_only=True,
+                                              storage_options={"client_kwargs": {"trust_env": True}})
+    original = zarr.open_array(store, mode="r", zarr_format=3)
+    compact = zarr.open_array(bundle / "volume.zarr/0", mode="r")
+    roi = tuple(slice(a, b) for a, b in zip(box["valid_start_zyx"], box["valid_stop_zyx"]))
+    decoded = original[roi]
+    np.testing.assert_array_equal(decoded, compact[roi])
+    return {"matching_voxels": decoded.size, "decoded_c_order_sha256": sha256(decoded.tobytes()),
+            "range": [int(decoded.min()), int(decoded.max())], "zarr_version": zarr.__version__}
+
+
+def compare_ct(baseline, compact, case):
     """Independently decode the two packages and compare every voxel in the touched chunks."""
     whole_meta, small_meta = [json.loads((bundle / "cutout.json").read_text(encoding="utf-8"))
                               for bundle in (baseline, compact)]
-    for key in ("source_mesh", "source_volume", "requested_row_col_height_width", "halo_cells", "ct_margin_voxels", "mesh"):
+    for key in ("source_mesh", "requested_row_col_height_width", "halo_cells", "ct_margin_voxels", "mesh"):
         if whole_meta[key] != small_meta[key]:
             raise ValueError(f"baseline and compact input differ for {key}")
     whole_box, small_box = whole_meta["volume"], small_meta["volume"]
-    for key in ("chunk_start_zyx", "chunk_stop_zyx", "source_shape_zyx", "chunk_shape_zyx", "absent_at_source"):
+    sharded = small_box.get("source_zarr_format") == 3
+    compact_source = case.get("sharded_volume") if sharded else case["volume"]
+    if whole_meta["source_volume"] != case["volume"] or small_meta["source_volume"] != compact_source:
+        raise ValueError("the packages do not reference the configured reference and comparison sources")
+    same_fields = ("source_shape_zyx", "source_fill_value") if sharded else (
+        "chunk_start_zyx", "chunk_stop_zyx", "source_shape_zyx", "chunk_shape_zyx", "absent_at_source")
+    for key in same_fields:
         if whole_box[key] != small_box[key]:
             raise ValueError(f"the packages cover different CT chunks ({key})")
-    if "source_byte_ranges" in whole_box or not (whole_box["chunk_sha256"].keys()
-            == small_box.get("source_byte_ranges", {}).keys() == small_box["chunk_sha256"].keys()):
+    if "source_byte_ranges" in whole_box or small_box.get("source_byte_ranges", {}).keys() != small_box["chunk_sha256"].keys():
         raise ValueError("the baseline must contain the unmodified source chunks for this compact bundle")
     whole_dir, small_dir = [bundle / "volume.zarr" for bundle in (baseline, compact)]
-    if sha256((whole_dir / "0/.zarray").read_bytes()) != small_box["source_array_sha256"]:
-        raise ValueError("source array metadata changed")
+    if not sharded:
+        if (sha256((whole_dir / "0/.zarray").read_bytes()) != small_box["source_array_sha256"]
+                or whole_box["chunk_sha256"].keys() != small_box["chunk_sha256"].keys()):
+            raise ValueError("source array metadata or available chunks changed")
     for key, digest in whole_box["chunk_sha256"].items():
         data = (whole_dir / key).read_bytes()
-        segment = small_box["source_byte_ranges"][key]
-        if (sha256(data) != digest
-                or sha256(data[segment["start_byte"]:segment["stop_byte"]]) != segment["sha256"]
-                or sha256((small_dir / key).read_bytes()) != small_box["chunk_sha256"][key]):
-            raise ValueError(f"invalid chunk or source range digest for {key}")
+        if sha256(data) != digest:
+            raise ValueError(f"invalid reference chunk digest for {key}")
+        if not sharded:
+            segment = small_box["source_byte_ranges"][key]
+            if sha256(data[segment["start_byte"]:segment["stop_byte"]]) != segment["sha256"]:
+                raise ValueError(f"invalid source range digest for {key}")
+    for key, digest in small_box["chunk_sha256"].items():
+        if sha256((small_dir / key).read_bytes()) != digest:
+            raise ValueError(f"invalid compact chunk digest for {key}")
     whole, small = [zarr.open_array(folder / "0", mode="r") for folder in (whole_dir, small_dir)]
-    if (whole.shape, whole.chunks, whole.dtype) != (small.shape, small.chunks, small.dtype):
-        raise ValueError("the Zarr grids differ")
+    if (whole.shape, whole.dtype, whole.fill_value) != (small.shape, small.dtype, small.fill_value):
+        raise ValueError("the CT shapes, data types or fill values differ")
+    for lo, hi, step, a, b in zip(whole_box["chunk_start_zyx"], whole_box["chunk_stop_zyx"], whole.chunks,
+                                   small_box["valid_start_zyx"], small_box["valid_stop_zyx"]):
+        if not lo * step <= a < b <= hi * step:
+            raise ValueError("the reference does not cover the comparison box")
     retained = untouched = 0
-    for key in itertools.product(*(range(a, b) for a, b in zip(whole_box["chunk_start_zyx"], whole_box["chunk_stop_zyx"]))):
-        bounds = [(k * step, min((k + 1) * step, limit)) for k, step, limit in zip(key, whole.chunks, whole.shape)]
+    for key in itertools.product(*(range(a, b) for a, b in zip(small_box["chunk_start_zyx"], small_box["chunk_stop_zyx"]))):
+        bounds = [(k * step, min((k + 1) * step, limit)) for k, step, limit in zip(key, small.chunks, small.shape)]
         chunk = tuple(slice(a, b) for a, b in bounds)
         interior = tuple(slice(max(a, lo) - a, min(b, hi) - a)
                          for (a, b), lo, hi in zip(bounds, small_box["valid_start_zyx"], small_box["valid_stop_zyx"]))
@@ -179,27 +213,38 @@ def compare_ct(baseline, compact):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["prepare", "reference", "offline"])
+    parser.add_argument("stage", choices=["prepare", "reference", "offline", "check-sharded-source"])
     parser.add_argument("--workdir", type=Path, required=True)
     parser.add_argument("--renderer", type=Path, help="path to vc_render_tifxyz")
-    parser.add_argument("--compact-ct", action="store_true", help="prepare a compact CT export")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--compact-ct", action="store_true", help="prepare a compact export from raw CT")
+    modes.add_argument("--sharded-ct", action="store_true", help="prepare a compact export from the compressed v3 acquisition")
     parser.add_argument("--baseline-workdir", type=Path,
                         help="during compact offline verification, also compare voxels with a whole-chunk export")
     cases = json.loads(Path(__file__).with_name("examples.json").read_text(encoding="utf-8"))
-    parser.add_argument("--case", choices=list(cases), help="default: both scrolls")
+    parser.add_argument("--case", choices=list(cases), help="default: all examples available for the chosen source")
     args = parser.parse_args()
-    if args.stage != "prepare" and (not args.renderer or not args.renderer.is_file()):
+    if args.stage in ("reference", "offline") and (not args.renderer or not args.renderer.is_file()):
         parser.error("reference and offline require --renderer pointing to vc_render_tifxyz")
-    if args.compact_ct and args.stage != "prepare":
-        parser.error("--compact-ct applies to prepare")
+    if (args.compact_ct or args.sharded_ct) and args.stage != "prepare":
+        parser.error("--compact-ct and --sharded-ct apply to prepare")
     if args.baseline_workdir and args.stage != "offline":
         parser.error("--baseline-workdir applies to offline")
-    for slug in ([args.case] if args.case else cases):
+    needs_shards = args.sharded_ct or args.stage == "check-sharded-source"
+    if args.case and needs_shards and "sharded_volume" not in cases[args.case]:
+        parser.error("this example has no configured sharded source")
+    selected = [args.case] if args.case else [k for k, v in cases.items() if not needs_shards or "sharded_volume" in v]
+    for slug in selected:
         case = cases[slug]
         work = args.workdir.resolve() / slug
         work.mkdir(parents=True, exist_ok=True)
         if args.stage == "prepare":
-            prepare(case, work, args.compact_ct)
+            prepare(case, work, args.compact_ct or args.sharded_ct, args.sharded_ct)
+            continue
+        if args.stage == "check-sharded-source":
+            report = check_sharded_source(case, work)
+            dump(work / "source-check.json", report)
+            print(f"Verified {report['matching_voxels']:,} voxels against the public sharded array.")
             continue
         render(args.renderer.resolve(), case, work, args.stage)
         if args.stage == "offline":
@@ -211,7 +256,7 @@ def main():
                       "renders": {name: compare(work, setup, name, case["voxel_size_um"])
                                   for name, setup in case["renders"].items()}}
             if args.baseline_workdir:
-                report["ct_comparison"] = compare_ct(args.baseline_workdir.resolve() / slug / "bundle", work / "bundle")
+                report["ct_comparison"] = compare_ct(args.baseline_workdir.resolve() / slug / "bundle", work / "bundle", case)
             dump(work / "report.json", report)
             print(f"Verified {slug}. Saved {work / 'report.json'}")
 

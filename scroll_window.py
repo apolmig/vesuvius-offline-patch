@@ -80,18 +80,26 @@ class Store:
         self.bytes_read += len(data)
         return data
 
-    def open_tiff(self, name, *, optional=False):
+    def object_info(self, name, *, optional=False):
         if not self.remote:
             path = Path(self.location, name)
             if optional and not path.exists():
                 return None
-            return path.open("rb")
+            return path.stat().st_size, None
         self.requests += 1
-        response = self.http.head(f"{self.location}/{name}", allow_redirects=True, timeout=20)
-        if optional and response.status_code == 404:
+        with self.http.head(f"{self.location}/{name}", allow_redirects=True, timeout=20) as response:
+            if optional and response.status_code == 404:
+                return None
+            response.raise_for_status()
+            return int(response.headers["Content-Length"]), response.headers.get("ETag")
+
+    def open_tiff(self, name, *, optional=False):
+        info = self.object_info(name, optional=optional)
+        if info is None:
             return None
-        response.raise_for_status()
-        return RangeFile(self, name, int(response.headers["Content-Length"]), response.headers.get("ETag"))
+        if self.remote:
+            return RangeFile(self, name, *info)
+        return Path(self.location, name).open("rb")
 
 
 class RangeFile(AbstractBufferedFile):
@@ -284,11 +292,40 @@ def compact_chunk(source, name, key, array, lower, upper, codec):
     return codec.encode(tile.ravel(order=order)), fingerprint
 
 
+def v2_chunks(source, keys, array, lower, upper, codec):
+    sep = array.get("dimension_separator", ".")
+    for key in keys:
+        name = "0/" + sep.join(map(str, key))
+        if codec is None:
+            yield key, source.read(name, optional=True), None
+        else:
+            data, fingerprint = compact_chunk(source, name, key, array, lower, upper, codec)
+            yield key, data, fingerprint
+
+
 def copy_volume(source, dest, bbox, margin, max_chunks, compact_ct=False):
-    group = json.loads(source.read(".zgroup"))
-    attrs = json.loads(source.read(".zattrs"))
-    encoded = source.read("0/.zarray")
-    array = json.loads(encoded)
+    group_bytes = source.read(".zgroup", optional=True)
+    sharded = None
+    if group_bytes is not None:
+        group = json.loads(group_bytes)
+        attrs = json.loads(source.read(".zattrs"))
+        encoded = source.read("0/.zarray")
+        array = json.loads(encoded)
+    else:
+        from sharded_ct import ShardedCT
+
+        if not compact_ct:
+            raise ValueError("use --compact-ct for a sharded VC-Delta3D OME-Zarr v3 source")
+        group_bytes = source.read("zarr.json")
+        parent = json.loads(group_bytes)
+        if (parent.get("node_type") != "group" or parent.get("zarr_format") != 3
+                or parent.get("attributes", {}).get("ome", {}).get("version") != "0.5"):
+            raise ValueError("expected an OME 0.5 group in Zarr v3")
+        encoded = source.read("0/zarr.json")
+        sharded = ShardedCT(source, json.loads(encoded))
+        array = sharded.array
+        group = {"zarr_format": 2}
+        attrs = {"multiscales": [dict(parent["attributes"]["ome"]["multiscales"][0], version="0.4")]}
     if group.get("zarr_format") != 2 or array.get("zarr_format") != 2 or len(array["shape"]) != 3:
         raise ValueError("expected a three-dimensional OME-Zarr v2 volume at group 0")
     axes = attrs["multiscales"][0].get("axes", [])
@@ -332,20 +369,24 @@ def copy_volume(source, dest, bbox, margin, max_chunks, compact_ct=False):
         dump(output_metadata, dict(array, compressor=codec.get_config()))
     else:
         output_metadata.write_bytes(encoded)
-    level_attrs = source.read("0/.zattrs", optional=True)
-    if level_attrs is not None:
-        (dest / "0" / ".zattrs").write_bytes(level_attrs)
+    if sharded is None:
+        level_attrs = source.read("0/.zattrs", optional=True)
+        if level_attrs is not None:
+            (dest / "0" / ".zattrs").write_bytes(level_attrs)
+    else:
+        level_attrs = json.loads(encoded).get("attributes", {})
+        if level_attrs:
+            dump(dest / "0" / ".zattrs", level_attrs)
     present = {}
     absent = []
     source_ranges = {}
-    for key in itertools.product(*(range(a, b) for a, b in zip(start, stop))):
+    keys = itertools.product(*(range(a, b) for a, b in zip(start, stop)))
+    records = (v2_chunks(source, keys, array, lower, upper, codec) if sharded is None else
+               sharded.compact_chunks(keys, lower, upper, codec))
+    for key, data, fingerprint in records:
         name = "0/" + sep.join(map(str, key))
-        if compact_ct:
-            data, fingerprint = compact_chunk(source, name, key, array, lower, upper, codec)
-            if fingerprint is not None:
-                source_ranges[name] = fingerprint
-        else:
-            data = source.read(name, optional=True)
+        if fingerprint is not None:
+            source_ranges[name] = fingerprint
         if data is None:
             absent.append(name)
             continue
@@ -359,6 +400,9 @@ def copy_volume(source, dest, bbox, margin, max_chunks, compact_ct=False):
     if compact_ct:
         manifest.update(valid_start_zyx=lower.tolist(), valid_stop_zyx=upper.tolist(),
                         source_byte_ranges=source_ranges, source_array_sha256=hashlib.sha256(encoded).hexdigest())
+    if sharded is not None:
+        manifest.update(source_zarr_format=3, source_group_sha256=hashlib.sha256(group_bytes).hexdigest(),
+                        source_shard_indexes=sharded.index_records)
     return manifest
 
 
@@ -423,7 +467,7 @@ def main():
     parser.add_argument("--margin", type=int, default=16, help="level-0 CT voxels around the retained geometry")
     parser.add_argument("--max-chunks", type=int, default=128, help="limit on the number of source CT chunks")
     parser.add_argument("--compact-ct", action="store_true",
-                        help="range-read raw numeric CT and keep only the voxel box plus its margin")
+                        help="range-read raw v2 or sharded VC-Delta3D v3 CT and keep the voxel box plus its margin")
     args = parser.parse_args()
     result = pack(args.mesh, args.volume, args.window, args.out, args.halo, args.margin, args.max_chunks,
                   render_crop=args.render_crop, compact_ct=args.compact_ct)
