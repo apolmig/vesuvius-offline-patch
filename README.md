@@ -8,6 +8,8 @@ On three public scrolls, reading the Challenge's compressed acquisitions used 55
 
 ## Try a patch
 
+Download one of the [three ready-to-open samples](https://github.com/apolmig/vesuvius-offline-patch/releases/tag/samples-v1). Extract the ZIP and open `preview.html` to step through the surface slices and read the CT intensity at any pixel. This works offline in a browser. The ZIP also contains the original reference TIFFs, the local CT and surface, and the commands in `RENDER.md` to resample them with stock VC3D. The smallest sample, PHerc. Paris. 4, is about 1.5 MB.
+
 Use Python 3.12 and install the dependencies in a virtual environment. The exporter uses CPU and ordinary HTTP. VC3D is needed only to render the result. [VC3D releases](https://github.com/ScrollPrize/villa/releases)
 
 ```sh
@@ -86,6 +88,8 @@ python verify_examples.py offline --workdir compact --baseline-workdir work --re
 ```
 
 To rebuild the comparison figure from these native renders, install Matplotlib and run `python examples/plot_comparison.py compact examples/comparison.png`.
+
+To reproduce the sample ZIPs and their SHA-256 file from the recorded sharded exports and full-mesh reference renders, run `python examples/package_samples.py --workdir compact --output samples`. Each ZIP includes the source attribution, reuse terms, reference file checksums and native render commands for that scroll.
 
 The recorded native runs used the Linux x86_64 VC3D release from 3 November 2026, commit `f7756c7`, and Python 3.12.16. The sharded exports produced 28 byte-identical TIFFs across four renders, totaling 176,439 samples. All four offline runs completed in a Linux network namespace with no route to the internet. On the earlier two-scroll Windows check, the x64 release produced matching reference and offline pairs and stayed running after writing the TIFFs. Across Linux and Windows, 285 of those 92,439 samples differed by one grayscale level. Compare an offline stack with a reference produced on the same platform. [Renderer source at the tested revision](https://github.com/ScrollPrize/villa/blob/f7756c7/volume-cartographer/apps/src/vc_render_tifxyz.cpp)
 
