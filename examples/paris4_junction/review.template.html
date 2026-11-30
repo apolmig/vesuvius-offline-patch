@@ -88,6 +88,13 @@
         width: 100%;
         margin: 4px 0 10px;
       }
+      #vertex { max-width: 100%; vertical-align: middle; }
+      #track-reading { margin: 7px 0 0; font-variant-numeric: tabular-nums; }
+      .track-key { font-weight: 600; }
+      .track-key::before {
+        content: ""; display: inline-block; width: 18px; height: 4px;
+        margin: 0 5px 3px 0; background: var(--track-color);
+      }
       output {
         font-variant-numeric: tabular-nums;
       }
@@ -163,6 +170,19 @@
           <label><input id="cursor" type="checkbox" checked /> Crosshairs</label>
         </div>
       </fieldset>
+      <fieldset>
+        <legend>Machine-extracted surface tracks</legend>
+        <div class="buttons">
+          <label><input id="overlay" type="checkbox" /> Show tracks on reference CT</label>
+          <span class="track-key" style="--track-color:#fc61a7">Horizontal</span>
+          <span class="track-key" style="--track-color:#e9ad12">Vertical</span>
+        </div>
+        <div class="buttons">
+          <label>Follow <select id="track"></select></label>
+          <label>Vertex inside crop <input type="range" id="vertex" step="1" /></label>
+        </div>
+        <p id="track-reading"></p>
+      </fieldset>
       <h2>Reference CT at 2.400 µm</h2>
       <div id="reference" class="views"></div>
       <h2>Legacy CT at 7.910 µm</h2>
@@ -209,6 +229,64 @@
         get(name).min = limits[i];
         get(name).max = limits[i] + 255;
       });
+      const tracks = data.tracks.map((track, i) => {
+        const option = document.createElement("option");
+        option.value = i;
+        option.textContent = track.family[0].toUpperCase() + track.family.slice(1) + " " + track.id;
+        get("track").append(option);
+        return {...track, visible: track.xyz.map((point, index) => ({point, index}))
+          .filter(({point}) => point.every((v, axis) => v >= limits[axis] && v <= limits[axis] + 255))};
+      });
+      function currentTrack() { return tracks[Number(get("track").value)]; }
+      function syncVertex(global) {
+        const track = currentTrack();
+        let nearest = 0, best = Infinity;
+        track.visible.forEach(({point}, i) => {
+          const d = point.reduce((sum, value, axis) => sum + (value - global[axis]) ** 2, 0);
+          if (d < best) { best = d; nearest = i; }
+        });
+        get("vertex").min = 0;
+        get("vertex").max = track.visible.length - 1;
+        get("vertex").value = nearest;
+        const {index, point} = track.visible[nearest];
+        get("track-reading").textContent = (best === 0 ? "At vertex " : "Nearest vertex ") + index
+          + " of 0–" + (track.xyz.length - 1) + " at reference XYZ [" + point.join(", ") + "].";
+      }
+      get("vertex").addEventListener("input", () => {
+        const {point} = currentTrack().visible[Number(get("vertex").value)];
+        ids.forEach((id, i) => { get(id).value = point[i]; });
+        schedule();
+      });
+      get("track").addEventListener("input", schedule);
+      get("overlay").addEventListener("input", schedule);
+      function tracePlane(ctx, fixed, horizontal, vertical, coordinate) {
+        // Clip segments to the half-voxel slab on either side of this slice center.
+        tracks.forEach((track, k) => {
+          const color = ["#fc61a7", "#e9ad12"][k];
+          ctx.strokeStyle = color;
+          ctx.fillStyle = color;
+          ctx.lineWidth = 2;
+          for (let i = 1; i < track.xyz.length; i++) {
+            const p = track.xyz[i-1], q = track.xyz[i], delta = q[fixed] - p[fixed];
+            let t0 = 0, t1 = 1;
+            if (delta === 0) {
+              if (Math.abs(p[fixed] - coordinate) > 0.5) continue;
+            } else {
+              const a = (coordinate - 0.5 - p[fixed]) / delta, b = (coordinate + 0.5 - p[fixed]) / delta;
+              t0 = Math.max(0, Math.min(a, b)); t1 = Math.min(1, Math.max(a, b));
+              if (t0 > t1) continue;
+            }
+            const at = (axis, t) => p[axis] - limits[axis] + t * (q[axis] - p[axis]) + 0.5;
+            const x0 = at(horizontal, t0), y0 = at(vertical, t0);
+            const x1 = at(horizontal, t1), y1 = at(vertical, t1);
+            if (Math.hypot(x0 - x1, y0 - y1) < 1) {
+              ctx.beginPath(); ctx.arc((x0+x1)/2, (y0+y1)/2, 1.5, 0, Math.PI * 2); ctx.fill();
+            } else {
+              ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+            }
+          }
+        });
+      }
       function jump(name) {
         ids.forEach((id, i) => {
           get(id).value = data.points[name][i];
@@ -268,6 +346,7 @@
         const [cx, cy, cz] = xyz,
           matrix = data.matrix,
           global = xyz.map((v, i) => v + limits[i]);
+        syncVertex(global);
         const base = place(matrix, ...limits),
           a = state.reference;
         const lookup = (x, y, z) =>
@@ -304,6 +383,7 @@
           }
           contexts.forEach((ctx, i) => {
             ctx.putImageData(images[i], 0, 0);
+            if (i === 0 && get("overlay").checked) tracePlane(ctx, fixed, horizontal, vertical, global[fixed]);
             if (get("cursor").checked) {
               const u = xyz[horizontal] + 0.5,
                 v = xyz[vertical] + 0.5;

@@ -8,7 +8,7 @@ On three public scrolls, reading the Challenge's compressed acquisitions used 55
 
 ## A requested junction in PHerc. Paris. 4
 
-A researcher asked for a 256-voxel cube where two branches of papyrus might meet. The [junction package](https://github.com/apolmig/vesuvius-offline-patch/releases/tag/paris4-junction-v1) contains the exact cube from the 2.400 µm acquisition, the corresponding original 16-bit crop from a second scan, and an offline viewer. A local translation improved correlation between the two scans on samples held out of the fit. The identity of the branches remains open. [Coordinates and verification](examples/paris4_junction/README.md) and [original request](https://github.com/ScrollPrize/villa/issues/2310)
+A researcher asked for a 256-voxel cube where two branches of papyrus might meet. The package contains the exact cube from the 2.400 µm acquisition, an original 16-bit crop from a second scan, and two machine-extracted tracks that share the requested junction voxel. An offline viewer lets a reviewer follow each track on the CT. The identity of the papyrus branches remains open. [Download the scans and viewer](https://github.com/apolmig/vesuvius-offline-patch/releases/tag/paris4-junction-v2), [coordinates and verification](examples/paris4_junction/README.md) and [original request](https://github.com/ScrollPrize/villa/issues/2310)
 
 ## Try a patch
 

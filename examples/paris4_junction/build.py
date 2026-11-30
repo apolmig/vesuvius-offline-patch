@@ -126,6 +126,12 @@ def build(folder, archive):
         shift=alignment["fitted_shift_legacy_xyz"],
         points=manifest["points_reference_xyz"],
     )
+    tracks = json.loads((HERE / "track-records.json").read_bytes())["tracks"]
+    layout["tracks"] = [
+        {"family": t["family"], "id": str(t["source_id"]),
+         "xyz": [[4 * v for v in point] for point in t["xyz_l2"]]}
+        for t in tracks
+    ]
     template = (HERE / "review.template.html").read_text(encoding="utf-8")
     if template.count("__LAYOUT__") != 1:
         raise ValueError("Missing review template slot")
@@ -133,7 +139,9 @@ def build(folder, archive):
         template.replace('"__LAYOUT__"', json.dumps(layout, separators=(",", ":"))), encoding="utf-8"
     )
     contact_sheet(images, layout, folder / "overview.png")
-    copyfile(HERE / "README.md", folder / "README.md")
+    geometry_files = ["geometry-results.json", "geometry-sources.sha256", "track-records.json", "geometry.png"]
+    for name in ["README.md", *geometry_files]:
+        copyfile(HERE / name, folder / name)
     files = [
         folder / n
         for n in (
@@ -146,6 +154,7 @@ def build(folder, archive):
             "overview.png",
             "review.html",
             "README.md",
+            *geometry_files,
         )
     ]
     files.extend(sorted((folder / "source-metadata").glob("*.json")))

@@ -4,7 +4,7 @@ This package contains the exact CT box requested for the junction at reference X
 
 ## Inspect the crops
 
-Extract the ZIP, open `review.html` in a recent browser and choose both OME-TIFFs. The viewer verifies both files, then shows axial, coronal and sagittal views. Use the coordinate sliders or jump to either of the two branch samples. The legacy row can use the published affine or the locally fitted translation. Both TIFFs also open directly in an OME-aware image viewer. [Download the research package](https://github.com/apolmig/vesuvius-offline-patch/releases/tag/paris4-junction-v1)
+Extract the ZIP, open `review.html` in a recent browser and choose both OME-TIFFs. The viewer verifies both files, then shows axial, coronal and sagittal views. Use the coordinate sliders or jump to either branch sample. Turn on the track overlay to inspect the original machine predictions on the reference CT. The vertex slider steps through the part of either track inside the cube. The legacy row can use the published affine or the locally fitted translation. Both TIFFs open directly in an OME-aware image viewer. [Download the scans and track viewer](https://github.com/apolmig/vesuvius-offline-patch/releases/tag/paris4-junction-v2)
 
 ![Three orthogonal slices through the junction in the 2.400 µm reference scan and the registered 7.910 µm legacy scan.](overview.png)
 
@@ -35,6 +35,32 @@ An earlier check covered 278 of the 283 directories in the legacy path archive. 
 
 For 1B we used the published community rigid transform to 1A. We checked it at this junction using 9,261 original 16-bit samples from the overlapping halves. Correlation was 0.861 with the transform as published. Shifting by ten 1A voxels along each axis in turn gave correlations from −0.057 to 0.512. The five paths therefore supply no archived surface through the requested box under the tested registrations. Branch identity remains unresolved. `legacy-overlap.json` and `legacy-path-audit.json` contain the transforms, source hashes, bounds and counts. [Community registration and author’s measurements](https://github.com/ScrollPrize/villa/issues/2312#issuecomment-7217192829)
 
+## What passes through the branch samples
+
+Two machine-extracted surface tracks contain the exact requested positions. The horizontal record reaches A immediately before the junction. The vertical record reaches B immediately after it. These two full coordinate sequences share one stored vertex, at L2 XYZ `[5970,3998,10244]`. The source algorithm skeletonizes a surface prediction in separately cut horizontal and vertical slabs. A shared prediction voxel supplies a location for a reviewer to inspect. The papyrus sheet's physical continuity there remains unresolved. [Dataset conventions and extraction method](https://scrollprize.org/data/datasets/spiral-input-PHercParis4-README.md) and [original packed store](https://dl.ash2txt.org/datasets/spiral_datasets/PHercParis4/tracks/2um_ds2_ps256_surf_v2.dbm.vctracks/)
+
+| Packed source ID | Family | Original zero-based vertex indices | Vertices in the full record |
+| --- | --- | --- | ---: |
+| `128849019564` | Horizontal | A at 53, junction at 54 | 62 |
+| `8254927145898` | Vertical | Junction at 12, B at 13 | 43 |
+
+`track-records.json` includes both full XYZ lists in 9.6 µm L2 coordinates, their packed row numbers, original byte ranges and SHA-256 checksums. Multiply each coordinate by four for the 2.400 µm native volume. The separate raster gives label 185 at A and the junction and 45 at B. It reuses colors and records the first track at an overlap. Use the packed IDs above to identify each track. [Download the coordinate records](https://github.com/apolmig/vesuvius-offline-patch/blob/main/examples/paris4_junction/track-records.json)
+
+### The two named patches and the evaluation fibers
+
+Both named grids carry a reviewed tag. We measured the shortest 3D distance to the continuous bilinear surface of each grid. The closest point on the first patch is at its outer edge. On the second patch it lies inside cell row 7, column 26. The two branch samples themselves are 27.15 µm apart. The calculated distances describe the stored grids and their interpolation. [Coordinate conventions](https://scrollprize.org/data/datasets/spiral-input-PHercParis4-README.md)
+
+| Verified patch | To junction | To A | To B |
+| --- | ---: | ---: | ---: |
+| `auto_grown_20260521225553961_sel_20260521_225725_9` | 117.8 µm | 132.2 µm | 117.1 µm |
+| `auto_grown_20260525071235545_sel_20260525_072130_15` | 182.8 µm | 174.9 µm | 177.0 µm |
+
+We tested every line segment in 645 evaluation-fiber files against the cube, using the dataset's published L0 convention. Ninety-nine records also specify that frame individually. One fiber enters the cube, `anon_20260815T152011002_000096.json`, across segments 517–529. Its closest points are 339.0 µm from the junction, 332.3 µm from A and 331.9 µm from B. Its manual orientation tag is empty. Among 7,645 explicitly stored points in the three winding annotation files, the closest lies 594.8 µm from the junction. The winding result measures distances to the recorded points only. [Original fiber record](https://dl.ash2txt.org/datasets/spiral_datasets/PHercParis4/eval_fibers/anon_20260815T152011002_000096.json) and [spiral annotation archive](https://dl.ash2txt.org/datasets/spiral_datasets/PHercParis4/)
+
+![Orthogonal CT slices with the two named patch outlines, above three projections of their nearest points and the evaluation fiber inside the cube.](geometry.png)
+
+`geometry-results.json` gives each nearest point, cell coordinates, distances and the clipped fiber polyline. Patch distances are bounded by subdividing bilinear cells until the lower and upper bounds differ by less than 0.001 µm. A separate numerical optimization checked all six bounds. A separate segment–box test agreed on all 3,005,563 fiber segments, including the 13 that enter the cube. [Geometry measurements](https://github.com/apolmig/vesuvius-offline-patch/blob/main/examples/paris4_junction/geometry-results.json)
+
 ## Reproduce
 
 From the root of the [source repository](https://github.com/apolmig/vesuvius-offline-patch), use Python 3.12 in a virtual environment. Collection, independent verification and the two legacy checks fetch public sources. The path check caches about 1.3 GB of original meshes and point grids. Alignment, packaging and viewing run offline.
@@ -47,6 +73,15 @@ python examples/paris4_junction/align.py junction-output
 python examples/paris4_junction/check_legacy_overlap.py junction-output
 python examples/paris4_junction/audit_paths.py junction-output junction-path-cache
 python examples/paris4_junction/build.py junction-output Paris4-junction-CT.zip
+```
+
+To regenerate the geometry supplements, run these commands from the same checkout. The fiber and patch audit fetches roughly 300 MB. The packed-track script reads 1,326 bytes in ten ranges plus the comparison raster chunk and metadata. The viewer builds from the checked-in geometry results.
+
+```sh
+python examples/paris4_junction/junction_tracks.py examples/paris4_junction/track-records.json
+python examples/paris4_junction/audit_geometry.py geometry-cache examples/paris4_junction/geometry-results.json
+python examples/paris4_junction/verify_geometry.py geometry-cache examples/paris4_junction/geometry-results.json
+python examples/paris4_junction/geometry_figure.py geometry-cache junction-output/reference-2.400um.ome.tif examples/paris4_junction/geometry-results.json examples/paris4_junction/geometry.png
 ```
 
 ## Data and credit
