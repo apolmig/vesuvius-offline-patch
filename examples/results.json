@@ -1,0 +1,120 @@
+{
+  "verified_utc": "2026-11-30",
+  "renderer_commit": "f7756c7",
+  "platform": "Linux x86_64 (Ubuntu 22.04 on WSL 2), Python 3.12.16",
+  "release_asset_sha256": "17d9f2649c5f42b76c39e4e09ec87412002f505577e48400693c477b581e9c05",
+  "offline_network": "Independent Linux user and network namespaces (unshare -Urn), without a routed interface.",
+  "cases": {
+    "PHerc0139": {
+      "mesh_http_bytes": 81529,
+      "full_xyz_bytes": 915306,
+      "volume_http_bytes": 56634510,
+      "ct_chunks": 27,
+      "renders": {
+        "central": {
+          "matching_samples": 39600,
+          "nonzero_samples": 39591,
+          "intensity_range": [
+            0,
+            242
+          ],
+          "calibration_tags_match": true,
+          "pixel_spacing_xy_um": [
+            9.36200011536206,
+            9.36200011536206
+          ],
+          "byte_identical_files": 5,
+          "tiff_sha256": {
+            "00.tif": "5c3c3e922c779a0fa6af022fdc0884660f0754fcb3e93b2f3d37002a694caaa0",
+            "01.tif": "5a939c827c6152fe09ffa8b54b51eea430be87328e95b0f09bb5f8f14166916b",
+            "02.tif": "8ce3cc0feb07d047c3b2165883c40ff3382b5cf64cd429c5dccf16ab699a1f8e",
+            "03.tif": "93b7ab028b37021d705026716f954a351f7aaaa38aadbf4f994f30a5ebccbbdc",
+            "04.tif": "593e350f418eff342a0aad2aea087226256e467ba19fde559b7b1682493ee643"
+          }
+        },
+        "flipped": {
+          "matching_samples": 21528,
+          "nonzero_samples": 21528,
+          "intensity_range": [
+            2,
+            229
+          ],
+          "calibration_tags_match": true,
+          "pixel_spacing_xy_um": [
+            9.36200011536206,
+            9.36200011536206
+          ],
+          "byte_identical_files": 9,
+          "tiff_sha256": {
+            "00.tif": "f6a0bf2548b10f9228945d0542f64ada7645a73dcdce1715fb3be1ffd9222627",
+            "01.tif": "1d8c00adf45ae0e494cb3483c4cd3c7a4cb0e0d9b93b1a393003bee887d863b4",
+            "02.tif": "c2a77a68541975c838d7ce0d71e7efd3bc064ceeeefab281e7fb39d715aa2e3a",
+            "03.tif": "62ee011ad24fd063687aabf36a6f9f47f39c83456a77bc123cfb5bdcd1e9beb8",
+            "04.tif": "b7c79a4f926a23426ce5f60efba70a08c0be6ce8b09f9d1d3539be1088f681b1",
+            "05.tif": "8dee349014904a5d1b288701f639d0be4e7f37f4cee95df6e6a7bc76100bf434",
+            "06.tif": "3b76073d12206d20fe0db0507f0c5a30d5ff6c4e57bb96a2c460c1b6c28c99d4",
+            "07.tif": "8c54d229f362f6c7c3597e871477e8b2d225a21a1fab333ab6049c12bbddbc63",
+            "08.tif": "12f1edfdc20aa456632e47fc7060ccfb4e3098dff662d80253e25353578c50ae"
+          }
+        }
+      },
+      "native_crop_check": {
+        "mesh_http_bytes": 78373,
+        "volume_http_bytes": 25177230,
+        "stored_grid_window": [
+          143,
+          129,
+          6,
+          6
+        ],
+        "ct_chunks": 12,
+        "matching_samples": 39600,
+        "byte_identical_files": 5
+      }
+    },
+    "PHercParis4": {
+      "mesh_http_bytes": 509156,
+      "full_xyz_bytes": 13217856,
+      "volume_http_bytes": 25177259,
+      "ct_chunks": 12,
+      "renders": {
+        "central": {
+          "matching_samples": 31311,
+          "nonzero_samples": 31308,
+          "intensity_range": [
+            0,
+            174
+          ],
+          "calibration_tags_match": true,
+          "pixel_spacing_xy_um": [
+            45.531999862141475,
+            45.531999862141475
+          ],
+          "byte_identical_files": 7,
+          "tiff_sha256": {
+            "00.tif": "8e7568d764c9740cd5907e067228f64e7e347dfa5ffa7b62608de8c707274362",
+            "01.tif": "14f95b0440ffa7153929de5d292a253fa1c2ddef69ee10e736d75cf4ab796b3d",
+            "02.tif": "b0fd03414b7e8e5d78628c26776bed0531bfd4b58e239c24d084470cef1ba173",
+            "03.tif": "2fc491b70d5fd27e400e196d1186db954a5adfc66093b37c70a73caf59abd5d9",
+            "04.tif": "7ec986064ed6f99aa47515c01e4ae6f413b3a8b0867c0988cb5fb1ff7a85e7c4",
+            "05.tif": "4f21d7980fca8acb08924c5b4662d9803e872a27fd7cf21e0c0c84c4abf3290e",
+            "06.tif": "33818dcc065d567db7cd11dc1d7735e0a3b47074a0c1e1bf8e04bf8b6cc964c7"
+          }
+        }
+      },
+      "native_crop_check": {
+        "mesh_http_bytes": 467360,
+        "volume_http_bytes": 25177259,
+        "stored_grid_window": [
+          454,
+          676,
+          17,
+          19
+        ],
+        "ct_chunks": 12,
+        "matching_samples": 31311,
+        "byte_identical_files": 7
+      }
+    }
+  }
+}
